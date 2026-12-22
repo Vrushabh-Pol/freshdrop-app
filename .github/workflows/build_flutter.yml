@@ -1,0 +1,66 @@
+name: Build FreshDrop (Play Store AAB, APK, iOS IPA, Firebase Web)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build_android:
+    name: Build Play Store AAB + APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build appbundle --release
+      - run: flutter build apk --release --target-platform=android-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreshDrop-PlayStore-AAB
+          path: build/app/outputs/bundle/release/app-release.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreshDrop-Android-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+  build_ios_ipa:
+    name: Build iOS App (Free macOS Runner - Unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Package unsigned .ipa
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r FreshDrop-iOS-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreshDrop-iOS-IPA
+          path: FreshDrop-iOS-unsigned.ipa
+
+  build_web_admin:
+    name: Build Firebase Web Panel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build web --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreshDrop-Firebase-Web
+          path: build/web

@@ -1,0 +1,153 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function myRole() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'customer';
+    }
+
+    function isAdmin() {
+      return myRole() in ['super_admin', 'dispatch', 'admin'];
+    }
+
+    function isSuperAdmin() {
+      return myRole() == 'super_admin' || myRole() == 'admin';
+    }
+
+    function isRider() {
+      return myRole() == 'rider';
+    }
+
+    // Public-safe user profiles (NO phone numbers stored here!)
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+                    && request.resource.data.role == 'customer';
+      allow update: if signedIn() && (
+        (request.auth.uid == uid && request.resource.data.role == resource.data.role)
+        || isSuperAdmin()
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // STRICT PHONE PRIVACY: Only the owner & Admin can ever read phone numbers.
+    // Delivery boys CANNOT read customer phone numbers; Customers CANNOT read rider phone numbers.
+    match /users_private/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if signedIn() && (request.auth.uid == uid || isSuperAdmin());
+    }
+
+    // Public catalog: readable by everyone, writable by Admin only
+    match /products/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /tanker_types/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /settings/{key} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /tds_history/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /coupons/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Delivery boy public tracking doc (NO phone number!)
+    match /riders/{riderId} {
+      allow read: if signedIn();
+      allow update: if signedIn() && (request.auth.uid == riderId || isAdmin());
+      allow create, delete: if isAdmin();
+    }
+
+    // Jar & Bottle Orders (phone numbers are NOT stored inside orders!)
+    match /orders/{orderId} {
+      allow read: if signedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.riderId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if signedIn() && request.resource.data.customerId == request.auth.uid;
+      allow update: if signedIn() && (
+        isAdmin() ||
+        resource.data.riderId == request.auth.uid ||
+        (resource.data.customerId == request.auth.uid
+          && resource.data.status in ['placed', 'confirmed'])
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // Water Tanker Bookings (2000L - 12000L)
+    match /tanker_bookings/{bookingId} {
+      allow read: if signedIn() && (
+        resource.data.customerId == request.auth.uid ||
+        resource.data.driverId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if signedIn() && request.resource.data.customerId == request.auth.uid;
+      allow update: if signedIn() && (
+        isAdmin() ||
+        resource.data.driverId == request.auth.uid ||
+        (resource.data.customerId == request.auth.uid && resource.data.status == 'placed')
+      );
+      allow delete: if isSuperAdmin();
+    }
+
+    // Free WebRTC Audio Calling Signaling (NO phone numbers!)
+    match /calls/{callId} {
+      allow read: if signedIn() && (
+        resource.data.callerId == request.auth.uid ||
+        resource.data.calleeId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if signedIn() && request.resource.data.callerId == request.auth.uid;
+      allow update: if signedIn() && (
+        resource.data.callerId == request.auth.uid ||
+        resource.data.calleeId == request.auth.uid
+      );
+      match /candidates/{cid} {
+        allow read, create: if signedIn();
+      }
+    }
+
+    // Privacy-masked In-App Chat messages
+    match /chats/{chatId}/messages/{msgId} {
+      allow read, create: if signedIn();
+    }
+
+    // Customer personal Hydration Tracker & Scratch Rewards
+    match /hydration_logs/{uid}/entries/{entryId} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+    match /rewards/{rewardId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if signedIn() && (request.resource.data.userId == request.auth.uid || isAdmin());
+      allow update: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // Call Privacy Audit Logs (Admin read-only dashboard)
+    match /call_audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if signedIn();
+    }
+
+    // Support Tickets
+    match /tickets/{ticketId} {
+      allow read: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin();
+    }
+  }
+}
